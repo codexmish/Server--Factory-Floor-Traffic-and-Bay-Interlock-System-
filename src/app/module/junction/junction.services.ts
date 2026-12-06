@@ -97,7 +97,61 @@ const getAllJunctionsServices = async () => {
 	return result;
 };
 
+// -------get single junction services
+const getSingleJunctionServices = async (id: string) => {
+	// ------checking junction exist or not
+	const junction = await prisma.junction.findUnique({
+		where: {
+			id,
+		},
+	});
+
+	if (!junction) {
+		throw new AppError(httpStatus.NOT_FOUND, "Junction not found");
+	}
+
+	// -----waiting vehicles of this junction (oldest first)
+	const waitingVehicles = await prisma.vehicle.findMany({
+		where: {
+			junctionId: id,
+			status: VehicleStatus.WAITING,
+		},
+		orderBy: {
+			arrivedAt: "asc",
+		},
+		select: {
+			vehicleId: true,
+			vehicleType: true,
+			direction: true,
+			arrivedAt: true,
+		},
+	});
+
+	// -----making queue of each direction { NORTH: { count, vehicles }, ... }
+	const queues: Record<
+		string,
+		{ count: number; vehicles: typeof waitingVehicles }
+	> = {};
+
+	for (const direction of junction.directions) {
+		const vehicles = waitingVehicles.filter(
+			(vehicle) => vehicle.direction === direction,
+		);
+
+		queues[direction] = {
+			count: vehicles.length,
+			vehicles: vehicles,
+		};
+	}
+
+	return {
+		...junction,
+		queues,
+	};
+};
+
 export const junctionServices = {
 	createJunctionServices,
 	getAllJunctionsServices,
+	getSingleJunctionServices,
 };

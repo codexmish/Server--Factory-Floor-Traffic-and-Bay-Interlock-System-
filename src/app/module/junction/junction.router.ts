@@ -15,4 +15,7 @@ router.post(
 // -----get all junctions
 router.get("/", junctionControllers.getAllJunctionsController);
 
+// -----get single junction (current state)
+router.get("/:id", junctionControllers.getSingleJunctionController);
+
 export const junctionRouter = router;

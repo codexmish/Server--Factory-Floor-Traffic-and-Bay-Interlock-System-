@@ -32,7 +32,24 @@ const getAllJunctionsController = catchAsync(
 	},
 );
 
+// -------get single junction controller
+const getSingleJunctionController = catchAsync(
+	async (req: Request, res: Response) => {
+		const result = await junctionServices.getSingleJunctionServices(
+			req.params.id as string,
+		);
+
+		sendResponse(res, {
+			statusCode: httpStatus.OK,
+			success: true,
+			message: "Junction get Successfully",
+			data: result,
+		});
+	},
+);
+
 export const junctionControllers = {
 	createJunctionController,
 	getAllJunctionsController,
+	getSingleJunctionController,
 };
