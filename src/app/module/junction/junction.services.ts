@@ -1,5 +1,5 @@
 import httpStatus from "http-status";
-import { Direction } from "../../../generated/prisma/enums";
+import { Direction, VehicleStatus } from "../../../generated/prisma/enums";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../utils/appError";
 import { ICreateJunction } from "./junction.interface";
@@ -67,6 +67,37 @@ const createJunctionServices = async (payload: ICreateJunction) => {
 	return result;
 };
 
+// -------get all junctions services
+const getAllJunctionsServices = async () => {
+	const result = await prisma.junction.findMany({
+		orderBy: {
+			createdAt: "asc",
+		},
+		select: {
+			id: true,
+			name: true,
+			directions: true,
+			mode: true,
+			stage: true,
+			activeDirection: true,
+			controllerStatus: true,
+			createdAt: true,
+			_count: {
+				select: {
+					vehicles: {
+						where: {
+							status: VehicleStatus.WAITING, // -----how many vehicles are waiting now
+						},
+					},
+				},
+			},
+		},
+	});
+
+	return result;
+};
+
 export const junctionServices = {
 	createJunctionServices,
+	getAllJunctionsServices,
 };

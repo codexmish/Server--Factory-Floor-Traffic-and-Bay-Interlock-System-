@@ -18,6 +18,21 @@ const createJunctionController = catchAsync(
 	},
 );
 
+// -------get junction list controller
+const getAllJunctionsController = catchAsync(
+	async (req: Request, res: Response) => {
+		const result = await junctionServices.getAllJunctionsServices();
+
+		sendResponse(res, {
+			statusCode: httpStatus.OK,
+			success: true,
+			message: "Junctions get Successfully",
+			data: result,
+		});
+	},
+);
+
 export const junctionControllers = {
 	createJunctionController,
+	getAllJunctionsController,
 };

@@ -12,4 +12,7 @@ router.post(
 	junctionControllers.createJunctionController,
 );
 
+// -----get all junctions
+router.get("/", junctionControllers.getAllJunctionsController);
+
 export const junctionRouter = router;
