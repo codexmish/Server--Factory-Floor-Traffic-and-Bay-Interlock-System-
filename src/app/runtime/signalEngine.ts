@@ -259,14 +259,34 @@ const onControllerReply = async (
 	const junction = await getJunction(junctionId);
 	const pending = junction?.pendingCommand as TPendingCommand | null;
 
-	// ------reply of an old command, ignoring it
-	if (!junction || !pending || pending.commandId !== commandId) {
+	if (!junction) {
 		return;
 	}
 
-	// ------NACK, junction goes degraded
+	// ------reply of an old command (late reply), only saving it in audit log
+	if (!pending || pending.commandId !== commandId) {
+		await prisma.auditLog.create({
+			data: {
+				junctionId,
+				eventType: "CONTROLLER_REPLY_IGNORED",
+				mode: junction.mode,
+				actor: "CONTROLLER",
+				message: `Late ${reply} ignored (no command waiting for it)`,
+				details: {
+					commandId,
+				},
+			},
+		});
+		return;
+	}
+
+	// ------NACK, junction goes degraded (light is online but refused)
 	if (reply === "NACK") {
-		await goDegraded(junction, "Controller rejected the command (NACK)");
+		await goDegraded(
+			junction,
+			"Controller rejected the command (NACK)",
+			ControllerStatus.ONLINE,
+		);
 		return;
 	}
 
@@ -279,22 +299,32 @@ const onControllerReply = async (
 		lastServedAt[junction.activeDirection] = now.toISOString();
 	}
 
-	// ------saving actual signals and stage start time
-	const saved = await saveJunction(
-		junction,
-		{
-			actualSignals: pending.signals,
-			pendingCommand: Prisma.DbNull,
-			stageStartedAt: now,
-			controllerStatus: ControllerStatus.ONLINE,
-			lastServedAt,
-		},
-		{
-			eventType: "CONTROLLER_ACK",
-			direction: junction.activeDirection,
-			message: `Controller confirmed ${lightName(junction.stage, junction.activeDirection)} (ACK)`,
-		},
-	);
+	// ------actual signals, stage start time and light online
+	const changes: Prisma.JunctionUpdateManyMutationInput = {
+		actualSignals: pending.signals,
+		pendingCommand: Prisma.DbNull,
+		stageStartedAt: now,
+		controllerStatus: ControllerStatus.ONLINE,
+		lastServedAt,
+	};
+	let log: TLog = {
+		eventType: "CONTROLLER_ACK",
+		direction: junction.activeDirection,
+		message: `Controller confirmed ${lightName(junction.stage, junction.activeDirection)} (ACK)`,
+	};
+
+	// ------ACK of recovery command, junction back to AUTOMATIC
+	if (junction.mode === JunctionMode.DEGRADED) {
+		changes.mode = JunctionMode.AUTOMATIC;
+		changes.degradedReason = null;
+		log = {
+			eventType: "RECOVERED",
+			message: "Controller confirmed ALL_RED (ACK), back to AUTOMATIC",
+		};
+	}
+
+	// ------saving changes
+	const saved = await saveJunction(junction, changes, log);
 
 	// ------checking junction again for next step
 	if (saved) {
@@ -313,15 +343,20 @@ const onAckTimeout = async (junctionId: string, commandId: string) => {
 		return;
 	}
 
-	// ------junction goes degraded
+	// ------junction goes degraded (light gave no answer = offline)
 	await goDegraded(
 		junction,
 		`No ACK from controller in ${junction.ackTimeoutMs} ms`,
+		ControllerStatus.OFFLINE,
 	);
 };
 
 // -------degraded mode: all signals red and engine stops for this junction
-const goDegraded = async (junction: Junction, reason: string) => {
+const goDegraded = async (
+	junction: Junction,
+	reason: string,
+	controllerStatus: ControllerStatus,
+) => {
 	// ------stopping junction timer
 	clearTimeout(timers.get(junction.id));
 
@@ -334,6 +369,7 @@ const goDegraded = async (junction: Junction, reason: string) => {
 		{
 			mode: JunctionMode.DEGRADED,
 			degradedReason: reason,
+			controllerStatus,
 			stage: SignalStage.ALL_RED,
 			activeDirection: null,
 			nextDirection: null,
@@ -347,9 +383,47 @@ const goDegraded = async (junction: Junction, reason: string) => {
 		},
 	);
 
-	// ------sending all red to light (not waiting for ACK)
+	// ------light goes all red by itself (fail safe, no answer needed)
 	if (saved) {
-		fakePlc.sendCommand(junction.id, randomUUID(), signals);
+		fakePlc.sendFailSafe(signals);
+	}
+};
+
+// -------recovery: light confirms all red, then junction goes back to AUTOMATIC
+const recoverJunction = async (junctionId: string) => {
+	// ------getting junction
+	const junction = await getJunction(junctionId);
+
+	// ------only degraded junction, and not already recovering
+	if (
+		!junction ||
+		junction.mode !== JunctionMode.DEGRADED ||
+		junction.pendingCommand
+	) {
+		return;
+	}
+
+	// ------all red command
+	const command: TPendingCommand = {
+		commandId: randomUUID(),
+		signals: makeSignals(junction.directions, SignalStage.ALL_RED, null),
+	};
+
+	// ------saving pending command
+	const saved = await saveJunction(
+		junction,
+		{
+			pendingCommand: command,
+		},
+		{
+			eventType: "RECOVERY_STARTED",
+			message: "Controller is back, asking it to confirm ALL_RED",
+		},
+	);
+
+	// ------sending all red to light (ACK = recovered)
+	if (saved) {
+		sendToLight(junction, command);
 	}
 };
 
@@ -382,5 +456,5 @@ const start = async () => {
 export const signalEngine = {
 	start,
 	notifyJunction,
-	onControllerReply,
+	recoverJunction,
 };
