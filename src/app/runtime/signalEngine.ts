@@ -10,10 +10,14 @@ import {
 } from "../../generated/prisma/enums";
 import { fakePlc } from "../controllerAdapter/fakePlc";
 import {
+	decideCommand,
 	decideNextStep,
 	isAllowedChange,
 	isSafeSignals,
 	makeSignals,
+	type TCommandDecision,
+	type TManualOverride,
+	type TOperatorCommand,
 	type TSignals,
 } from "../domain/signal.domain";
 import { prisma } from "../lib/prisma";
@@ -24,15 +28,19 @@ type TPendingCommand = {
 	signals: TSignals;
 };
 
-// -----audit log data
+// -----audit log data (actor = who did it, default ENGINE)
 type TLog = {
 	eventType: string;
 	message: string;
 	direction?: Direction | null;
+	actor?: string;
 };
 
 // -----timer of every junction (one timer per junction)
 const timers = new Map<string, NodeJS.Timeout>();
+
+// -----ACK timer of every junction (kept apart, so a check timer can't remove it)
+const ackTimers = new Map<string, NodeJS.Timeout>();
 
 // -------setting timer (old timer of this junction is removed)
 const setTimer = (junctionId: string, afterMs: number, job: () => void) => {
@@ -83,7 +91,7 @@ const saveJunction = async (
 				eventType: log.eventType,
 				direction: log.direction ?? null,
 				mode: (changes.mode as JunctionMode | undefined) ?? junction.mode,
-				actor: "ENGINE",
+				actor: log.actor ?? "ENGINE",
 				message: log.message,
 			},
 		});
@@ -136,12 +144,48 @@ const step = async (junctionId: string): Promise<void> => {
 		},
 	});
 
-	// ------emergency vehicle waiting = EMERGENCY mode, otherwise AUTOMATIC
-	const mode = vehicles.some(
+	const now = new Date();
+
+	// ------emergency vehicle waiting or not
+	const hasEmergency = vehicles.some(
 		(vehicle) => vehicle.vehicleType === VehicleType.EMERGENCY,
-	)
-		? JunctionMode.EMERGENCY
-		: JunctionMode.AUTOMATIC;
+	);
+
+	// ------manual override of this junction (null = no manual)
+	const manual = junction.manualOverride as TManualOverride | null;
+
+	// ------emergency came during manual, manual cancelled (emergency first)
+	if (manual && hasEmergency) {
+		await saveJunction(
+			junction,
+			{ manualOverride: Prisma.DbNull },
+			{
+				eventType: "MANUAL_CANCELLED",
+				direction: manual.direction,
+				message: `Manual override for ${manual.direction} cancelled (emergency vehicle)`,
+			},
+		);
+		return step(junctionId);
+	}
+
+	// ------manual time over, manual ends
+	if (manual && new Date(manual.expiresAt) <= now) {
+		await saveJunction(
+			junction,
+			{ manualOverride: Prisma.DbNull },
+			{
+				eventType: "MANUAL_EXPIRED",
+				direction: manual.direction,
+				message: `Manual override for ${manual.direction} expired`,
+			},
+		);
+		return step(junctionId);
+	}
+
+	// ------mode: EMERGENCY if emergency vehicle, MANUAL if manual override, otherwise AUTOMATIC
+	let mode: JunctionMode = JunctionMode.AUTOMATIC;
+	if (manual) mode = JunctionMode.MANUAL;
+	if (hasEmergency) mode = JunctionMode.EMERGENCY;
 
 	// ------mode changed, saving new mode and checking again
 	if (mode !== junction.mode) {
@@ -167,14 +211,32 @@ const step = async (junctionId: string): Promise<void> => {
 
 	// ------domain decides next step
 	const next = decideNextStep(
-		{ ...junction, lastGreenAt },
+		{
+			...junction,
+			lastGreenAt,
+			manualDirection: manual ? manual.direction : null,
+		},
 		vehicles,
-		new Date(),
+		now,
 	);
 
-	// ------check again later with timer
+	// ------time left of manual override (null = no manual)
+	const manualLeftMs = manual
+		? new Date(manual.expiresAt).getTime() - now.getTime()
+		: null;
+
+	// ------check again later with timer (or when manual ends, if that is sooner)
 	if (next.action === "CHECK_LATER") {
-		setTimer(junctionId, next.afterMs, () => notifyJunction(junctionId));
+		const afterMs =
+			manualLeftMs === null
+				? next.afterMs
+				: Math.min(next.afterMs, manualLeftMs);
+		setTimer(junctionId, afterMs, () => notifyJunction(junctionId));
+	}
+
+	// ------nothing to do now, but checking again when manual ends
+	if (next.action === "WAIT" && manualLeftMs !== null) {
+		setTimer(junctionId, manualLeftMs, () => notifyJunction(junctionId));
 	}
 
 	// ------changing signal
@@ -241,9 +303,13 @@ const changeLight = async (
 // -------sending command to light and starting ACK timer
 const sendToLight = (junction: Junction, command: TPendingCommand) => {
 	// ------no ACK in time, junction goes degraded
-	setTimer(junction.id, junction.ackTimeoutMs, () => {
-		onAckTimeout(junction.id, command.commandId).catch(logError);
-	});
+	clearTimeout(ackTimers.get(junction.id));
+	ackTimers.set(
+		junction.id,
+		setTimeout(() => {
+			onAckTimeout(junction.id, command.commandId).catch(logError);
+		}, junction.ackTimeoutMs),
+	);
 
 	// ------sending command to fake light
 	fakePlc.sendCommand(junction.id, command.commandId, command.signals);
@@ -254,7 +320,7 @@ const onControllerReply = async (
 	junctionId: string,
 	commandId: string,
 	reply: "ACK" | "NACK",
-) => {
+): Promise<void> => {
 	// ------getting junction and its pending command
 	const junction = await getJunction(junctionId);
 	const pending = junction?.pendingCommand as TPendingCommand | null;
@@ -326,10 +392,13 @@ const onControllerReply = async (
 	// ------saving changes
 	const saved = await saveJunction(junction, changes, log);
 
-	// ------checking junction again for next step
-	if (saved) {
-		await step(junctionId);
+	// ------someone else saved first (like operator command), trying again with new data
+	if (!saved) {
+		return onControllerReply(junctionId, commandId, reply);
 	}
+
+	// ------checking junction again for next step
+	await step(junctionId);
 };
 
 // -------no ACK in time
@@ -357,13 +426,14 @@ const goDegraded = async (
 	reason: string,
 	controllerStatus: ControllerStatus,
 ) => {
-	// ------stopping junction timer
+	// ------stopping junction timers
 	clearTimeout(timers.get(junction.id));
+	clearTimeout(ackTimers.get(junction.id));
 
 	// ------all red signals
 	const signals = makeSignals(junction.directions, SignalStage.ALL_RED, null);
 
-	// ------saving degraded mode and all red (no yellow, safety first)
+	// ------saving degraded mode and all red (no yellow, safety first), manual override ends
 	const saved = await saveJunction(
 		junction,
 		{
@@ -375,6 +445,7 @@ const goDegraded = async (
 			nextDirection: null,
 			desiredSignals: signals,
 			pendingCommand: Prisma.DbNull,
+			manualOverride: Prisma.DbNull,
 			stageStartedAt: null,
 		},
 		{
@@ -427,6 +498,85 @@ const recoverJunction = async (junctionId: string) => {
 	}
 };
 
+// -------operator command (manual green or back to automatic), tried again if junction changed meanwhile
+const handleCommand = async (
+	junctionId: string,
+	command: TOperatorCommand,
+): Promise<TCommandDecision> => {
+	for (let tryNo = 1; tryNo <= 5; tryNo++) {
+		// ------getting junction
+		const junction = await getJunction(junctionId);
+
+		if (!junction) {
+			return { accepted: false, message: "Junction not found" };
+		}
+
+		// ------checking emergency vehicle waiting or not
+		const emergencyCount = await prisma.vehicle.count({
+			where: {
+				junctionId,
+				status: VehicleStatus.WAITING,
+				vehicleType: VehicleType.EMERGENCY,
+			},
+		});
+
+		// ------domain decides accept or reject
+		const decision = decideCommand(
+			{
+				mode: junction.mode,
+				manualOverride: junction.manualOverride as TManualOverride | null,
+			},
+			emergencyCount > 0,
+			command,
+			new Date(),
+		);
+
+		// ------rejected, or degraded recovery: only audit log here
+		if (!decision.accepted || decision.startRecovery) {
+			await prisma.auditLog.create({
+				data: {
+					junctionId,
+					eventType: decision.accepted ? command.command : "COMMAND_REJECTED",
+					mode: junction.mode,
+					actor: command.operatorId,
+					message: decision.message,
+					details: command,
+				},
+			});
+
+			// --------degraded junction: controller must confirm all red first
+			if (decision.accepted) {
+				await recoverJunction(junctionId);
+			}
+
+			return decision;
+		}
+
+		// ------saving manual override (only if junction not changed meanwhile)
+		const saved = await saveJunction(
+			junction,
+			{
+				manualOverride: decision.manualOverride ?? Prisma.DbNull,
+			},
+			{
+				eventType: command.command,
+				direction: decision.manualOverride?.direction ?? null,
+				message: decision.message,
+				actor: command.operatorId,
+			},
+		);
+
+		// ------saved, engine checks junction with new command
+		if (saved) {
+			notifyJunction(junctionId);
+			return decision;
+		}
+	}
+
+	// ------junction kept changing, operator should try again
+	return { accepted: false, message: "Junction is busy right now, try again" };
+};
+
 // -------starting engine when server starts (every junction continues from saved state)
 const start = async () => {
 	// ------light replies go to onControllerReply
@@ -457,4 +607,5 @@ export const signalEngine = {
 	start,
 	notifyJunction,
 	recoverJunction,
+	handleCommand,
 };

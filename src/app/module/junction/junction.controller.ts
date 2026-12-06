@@ -66,9 +66,27 @@ const getJunctionHistoryController = catchAsync(
 	},
 );
 
+// -------junction command controller
+const sendJunctionCommandController = catchAsync(
+	async (req: Request, res: Response) => {
+		const result = await junctionServices.sendJunctionCommandServices(
+			req.params.id as string,
+			req.body,
+		);
+
+		sendResponse(res, {
+			statusCode: httpStatus.OK,
+			success: true,
+			message: result.message,
+			data: result.data,
+		});
+	},
+);
+
 export const junctionControllers = {
 	createJunctionController,
 	getAllJunctionsController,
 	getSingleJunctionController,
 	getJunctionHistoryController,
+	sendJunctionCommandController,
 };

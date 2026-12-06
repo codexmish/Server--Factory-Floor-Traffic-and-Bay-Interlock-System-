@@ -1,5 +1,6 @@
 import {
 	type Direction,
+	JunctionMode,
 	SignalStage,
 	VehicleType,
 } from "../../generated/prisma/enums";
@@ -20,6 +21,7 @@ export type TJunctionNow = {
 	stage: SignalStage;
 	activeDirection: Direction | null;
 	nextDirection: Direction | null;
+	manualDirection: Direction | null; // -----operator's manual green direction (null = no manual)
 	stageStartedAt: Date | null; // -----current stage start time (set after ACK)
 	lastGreenAt: Record<string, Date>; // -----last green time of every direction
 	yellowMs: number;
@@ -38,6 +40,39 @@ export type TNextStep =
 			direction: Direction | null;
 			nextDirection: Direction | null;
 			reason: string;
+	  };
+
+// -----manual override (saved in junction.manualOverride)
+export type TManualOverride = {
+	direction: Direction;
+	operatorId: string;
+	expiresAt: string;
+};
+
+// -----operator command
+export type TOperatorCommand =
+	| {
+			command: "MANUAL_GREEN_REQUEST";
+			direction: Direction;
+			operatorId: string;
+			durationMs: number;
+	  }
+	| {
+			command: "RETURN_TO_AUTOMATIC";
+			operatorId: string;
+	  };
+
+// -----command result (accepted or rejected)
+export type TCommandDecision =
+	| {
+			accepted: true;
+			manualOverride: TManualOverride | null;
+			startRecovery: boolean;
+			message: string;
+	  }
+	| {
+			accepted: false;
+			message: string;
 	  };
 
 // -----vehicle priority
@@ -184,10 +219,13 @@ export const decideNextStep = (
 			return { action: "CHECK_LATER", afterMs: junction.allRedMs - runningMs };
 		}
 
-		// --------choosing next green direction (emergency, then planned direction, then highest score)
+		// --------choosing next green direction (emergency, manual, planned direction, highest score)
 		let next = bestOf(junction.directions);
 		if (junction.nextDirection && scoreOf(junction.nextDirection) > 0) {
 			next = junction.nextDirection;
+		}
+		if (junction.manualDirection) {
+			next = junction.manualDirection;
 		}
 		if (emergency) {
 			next = emergency.direction;
@@ -198,13 +236,18 @@ export const decideNextStep = (
 			return { action: "WAIT" };
 		}
 
+		// --------reason of this green
+		let reason = `Score ${scoreOf(next)}`;
+		if (next === junction.manualDirection) reason = "Manual green request";
+		if (emergency) reason = "Emergency vehicle";
+
 		// --------next direction goes green
 		return {
 			action: "CHANGE",
 			stage: SignalStage.GREEN,
 			direction: next,
 			nextDirection: null,
-			reason: emergency ? "Emergency vehicle" : `Score ${scoreOf(next)}`,
+			reason,
 		};
 	}
 
@@ -234,12 +277,39 @@ export const decideNextStep = (
 		);
 	}
 
+	// ------emergency vehicle passing, stay green
+	if (emergencyHere) {
+		return { action: "WAIT" };
+	}
+
+	// ------manual green request
+	if (junction.manualDirection) {
+		// --------manual direction is green, stay green until manual ends
+		if (active === junction.manualDirection) {
+			return { action: "WAIT" };
+		}
+
+		// --------min green time not over, check again later
+		if (runningMs < junction.minGreenMs) {
+			return {
+				action: "CHECK_LATER",
+				afterMs: junction.minGreenMs - runningMs,
+			};
+		}
+
+		// --------go yellow, manual direction is next
+		return goYellow(
+			junction.manualDirection,
+			`Manual green request for ${junction.manualDirection}`,
+		);
+	}
+
 	// ------checking other directions have waiting vehicles or not
 	const othersWaiting = vehicles.some(
 		(vehicle) => vehicle.direction !== active,
 	);
-	// ------emergency vehicle passing or nobody waiting in other directions, stay green
-	if (emergencyHere || !othersWaiting) {
+	// ------nobody waiting in other directions, stay green
+	if (!othersWaiting) {
 		return { action: "WAIT" };
 	}
 
@@ -270,5 +340,88 @@ export const decideNextStep = (
 	return {
 		action: "CHECK_LATER",
 		afterMs: Math.min(1000, junction.maxGreenMs - runningMs),
+	};
+};
+
+// -------deciding operator command (accept or reject, only rules)
+export const decideCommand = (
+	junction: { mode: JunctionMode; manualOverride: TManualOverride | null },
+	hasEmergency: boolean,
+	command: TOperatorCommand,
+	now: Date,
+): TCommandDecision => {
+	// ------manual override still running or not (time over = not running)
+	const manual =
+		junction.manualOverride && new Date(junction.manualOverride.expiresAt) > now
+			? junction.manualOverride
+			: null;
+
+	// ------return to automatic
+	if (command.command === "RETURN_TO_AUTOMATIC") {
+		// --------degraded junction: controller must confirm all red first (recovery)
+		if (junction.mode === JunctionMode.DEGRADED) {
+			return {
+				accepted: true,
+				manualOverride: null,
+				startRecovery: true,
+				message: "Junction is DEGRADED, recovery started",
+			};
+		}
+
+		// --------no manual override running, nothing to end
+		if (!manual) {
+			return {
+				accepted: true,
+				manualOverride: null,
+				startRecovery: false,
+				message: "No manual override running, junction stays automatic",
+			};
+		}
+
+		// --------ending manual override (any operator can, it is always safe)
+		return {
+			accepted: true,
+			manualOverride: null,
+			startRecovery: false,
+			message: `Manual override for ${manual.direction} ended, back to automatic`,
+		};
+	}
+
+	// ------manual green not allowed while degraded
+	if (junction.mode === JunctionMode.DEGRADED) {
+		return {
+			accepted: false,
+			message: "Junction is DEGRADED, manual green is not allowed",
+		};
+	}
+
+	// ------manual green not allowed while emergency vehicle waiting
+	if (hasEmergency) {
+		return {
+			accepted: false,
+			message: "Emergency vehicle in progress, manual green is not allowed",
+		};
+	}
+
+	// ------another operator's manual override is running (first one wins)
+	if (manual && manual.operatorId !== command.operatorId) {
+		return {
+			accepted: false,
+			message: `Manual override already running by ${manual.operatorId} for ${manual.direction}`,
+		};
+	}
+
+	// ------new manual override (same operator can change or extend own override)
+	const expiresAt = new Date(now.getTime() + command.durationMs);
+
+	return {
+		accepted: true,
+		manualOverride: {
+			direction: command.direction,
+			operatorId: command.operatorId,
+			expiresAt: expiresAt.toISOString(),
+		},
+		startRecovery: false,
+		message: `Manual green for ${command.direction} accepted until ${expiresAt.toISOString()}`,
 	};
 };

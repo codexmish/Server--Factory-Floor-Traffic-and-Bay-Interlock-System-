@@ -6,9 +6,11 @@ import {
 	VehicleStatus,
 } from "../../../generated/prisma/enums";
 import { IQuery } from "../../interfaces";
+import type { TOperatorCommand } from "../../domain/signal.domain";
 import { prisma } from "../../lib/prisma";
+import { signalEngine } from "../../runtime/signalEngine";
 import { AppError } from "../../utils/appError";
-import { ICreateJunction } from "./junction.interface";
+import { ICreateJunction, IJunctionCommand } from "./junction.interface";
 
 // -------create junction services
 const createJunctionServices = async (payload: ICreateJunction) => {
@@ -254,9 +256,67 @@ const getJunctionHistoryServices = async (id: string, query: IQuery) => {
 	};
 };
 
+// -------junction command services (manual green or back to automatic)
+const sendJunctionCommandServices = async (
+	id: string,
+	payload: IJunctionCommand,
+) => {
+	// ------checking junction exist or not
+	const junction = await prisma.junction.findUnique({
+		where: {
+			id,
+		},
+	});
+
+	if (!junction) {
+		throw new AppError(httpStatus.NOT_FOUND, "Junction not found");
+	}
+
+	// ------checking this junction has that direction or not
+	if (payload.direction && !junction.directions.includes(payload.direction)) {
+		throw new AppError(
+			httpStatus.BAD_REQUEST,
+			`${junction.name} has no ${payload.direction} direction`,
+		);
+	}
+
+	// ------making operator command
+	const command: TOperatorCommand =
+		payload.command === "MANUAL_GREEN_REQUEST"
+			? {
+					command: "MANUAL_GREEN_REQUEST",
+					direction: payload.direction as Direction,
+					operatorId: payload.operator_id,
+					durationMs: payload.duration_ms ?? 60000,
+				}
+			: {
+					command: "RETURN_TO_AUTOMATIC",
+					operatorId: payload.operator_id,
+				};
+
+	// ------engine checks rules and saves command
+	const decision = await signalEngine.handleCommand(id, command);
+
+	// ------command rejected (conflict)
+	if (!decision.accepted) {
+		throw new AppError(httpStatus.CONFLICT, decision.message);
+	}
+
+	return {
+		message: decision.message,
+		data: {
+			junction_id: id,
+			command: payload.command,
+			manual_override: decision.manualOverride,
+			recovery_started: decision.startRecovery,
+		},
+	};
+};
+
 export const junctionServices = {
 	createJunctionServices,
 	getAllJunctionsServices,
 	getSingleJunctionServices,
 	getJunctionHistoryServices,
+	sendJunctionCommandServices,
 };
