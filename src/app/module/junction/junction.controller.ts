@@ -48,8 +48,27 @@ const getSingleJunctionController = catchAsync(
 	},
 );
 
+// -------get junction history controller
+const getJunctionHistoryController = catchAsync(
+	async (req: Request, res: Response) => {
+		const result = await junctionServices.getJunctionHistoryServices(
+			req.params.id as string,
+			req.query,
+		);
+
+		sendResponse(res, {
+			statusCode: httpStatus.OK,
+			success: true,
+			message: "Junction history get Successfully",
+			data: result.data,
+			meta: result.meta,
+		});
+	},
+);
+
 export const junctionControllers = {
 	createJunctionController,
 	getAllJunctionsController,
 	getSingleJunctionController,
+	getJunctionHistoryController,
 };

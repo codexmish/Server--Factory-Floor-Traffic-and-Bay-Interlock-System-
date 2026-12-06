@@ -1,5 +1,11 @@
 import httpStatus from "http-status";
-import { Direction, VehicleStatus } from "../../../generated/prisma/enums";
+import { Prisma } from "../../../generated/prisma/client";
+import {
+	Direction,
+	JunctionMode,
+	VehicleStatus,
+} from "../../../generated/prisma/enums";
+import { IQuery } from "../../interfaces";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../utils/appError";
 import { ICreateJunction } from "./junction.interface";
@@ -150,8 +156,107 @@ const getSingleJunctionServices = async (id: string) => {
 	};
 };
 
+// -------get junction history (audit log) services
+const getJunctionHistoryServices = async (id: string, query: IQuery) => {
+	// ------checking junction exist or not
+	const junction = await prisma.junction.findUnique({
+		where: {
+			id,
+		},
+	});
+
+	if (!junction) {
+		throw new AppError(httpStatus.NOT_FOUND, "Junction not found");
+	}
+
+	// -----limit
+	let limit = Number(query.limit) || 20;
+	if (limit < 1) limit = 1;
+	if (limit > 100) limit = 100;
+	// -----page
+	let page = Number(query.page) || 1;
+	if (page < 1) page = 1;
+	const skip = (page - 1) * limit;
+
+	// -----set sort order
+	const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
+
+	// ------only this junction's log
+	const andCondition: Prisma.AuditLogWhereInput[] = [{ junctionId: id }];
+
+	// ------event type filter
+	if (query.eventType) {
+		andCondition.push({
+			eventType: String(query.eventType).toUpperCase(),
+		});
+	}
+
+	// ------direction filter
+	if (query.direction) {
+		const direction = String(query.direction).toUpperCase();
+
+		if (!Object.values(Direction).includes(direction as Direction)) {
+			throw new AppError(
+				httpStatus.BAD_REQUEST,
+				"direction must be NORTH, SOUTH, EAST or WEST",
+			);
+		}
+
+		andCondition.push({
+			direction: direction as Direction,
+		});
+	}
+
+	// ------mode filter
+	if (query.mode) {
+		const mode = String(query.mode).toUpperCase();
+
+		if (!Object.values(JunctionMode).includes(mode as JunctionMode)) {
+			throw new AppError(
+				httpStatus.BAD_REQUEST,
+				"mode must be AUTOMATIC, MANUAL, EMERGENCY or DEGRADED",
+			);
+		}
+
+		andCondition.push({
+			mode: mode as JunctionMode,
+		});
+	}
+
+	// -----finding logs
+	const history = await prisma.auditLog.findMany({
+		where: {
+			AND: andCondition,
+		},
+		take: limit,
+		skip: skip,
+		orderBy: [
+			{ createdAt: sortOrder },
+			{ id: sortOrder }, // -----same time logs stay in saved order
+		],
+	});
+
+	// -----total number of logs
+	const total = await prisma.auditLog.count({
+		where: {
+			AND: andCondition,
+		},
+	});
+
+	return {
+		data: history,
+		meta: {
+			page,
+			limit,
+			total,
+			totalPages: Math.ceil(total / limit),
+		},
+	};
+};
+
 export const junctionServices = {
 	createJunctionServices,
 	getAllJunctionsServices,
 	getSingleJunctionServices,
+	getJunctionHistoryServices,
 };

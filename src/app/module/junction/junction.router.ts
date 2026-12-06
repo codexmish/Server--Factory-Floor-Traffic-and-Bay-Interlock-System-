@@ -18,4 +18,7 @@ router.get("/", junctionControllers.getAllJunctionsController);
 // -----get single junction (current state)
 router.get("/:id", junctionControllers.getSingleJunctionController);
 
+// -----get junction history (audit log with filters)
+router.get("/:id/history", junctionControllers.getJunctionHistoryController);
+
 export const junctionRouter = router;
