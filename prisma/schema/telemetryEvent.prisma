@@ -1,0 +1,19 @@
+model TelemetryEvent {
+  eventId     String             @id
+  junctionId  String
+  eventType   TelemetryEventType
+  vehicleId   String
+  vehicleType VehicleType
+  direction   Direction
+  sequenceNo  Int
+  outcome     TelemetryOutcome
+
+  // -----occurredAt = sensor time, receivedAt = server time
+  occurredAt DateTime
+  receivedAt DateTime @default(now())
+
+  junction Junction @relation(fields: [junctionId], references: [id])
+
+  @@index([junctionId, receivedAt])
+  @@map("telemetry_events")
+}

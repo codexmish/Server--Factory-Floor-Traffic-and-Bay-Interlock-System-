@@ -1,0 +1,46 @@
+model Junction {
+  id         String      @id @default(uuid())
+  name       String
+  directions Direction[] //--our total diraction list..
+
+  yellowMs     Int @default(5000)
+  allRedMs     Int @default(2000)
+  minGreenMs   Int @default(10000)
+  maxGreenMs   Int @default(60000)
+  ackTimeoutMs Int @default(3000)
+
+  mode            JunctionMode @default(AUTOMATIC)
+  stage           SignalStage  @default(ALL_RED)
+  activeDirection Direction?
+  nextDirection   Direction?
+  stageStartedAt  DateTime?
+
+  // -----desired = what server wants, actual = what controller confirmed with ACK
+  desiredSignals Json
+  actualSignals  Json
+
+  // -----command sent to controller but ACK not came yet
+  pendingCommand Json?
+
+  // -----controller status
+  controllerStatus ControllerStatus @default(ONLINE)
+  degradedReason   String?
+
+  // -----manual override info ----direction, operatorId, expiresAt
+  manualOverride Json?
+
+  // -----last time each direction got green
+  lastServedAt Json @default("{}")
+
+  // -----optimistic locking, every update increases it by 1
+  version Int @default(0)
+
+  vehicles        Vehicle[]
+  telemetryEvents TelemetryEvent[]
+  auditLogs       AuditLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("junctions")
+}

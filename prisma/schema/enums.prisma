@@ -1,0 +1,48 @@
+enum Direction {
+  NORTH
+  SOUTH
+  EAST
+  WEST
+}
+
+enum JunctionMode {
+  AUTOMATIC
+  MANUAL
+  EMERGENCY
+  DEGRADED
+}
+
+enum SignalStage {
+  GREEN
+  YELLOW
+  ALL_RED
+}
+
+enum VehicleType {
+  EMERGENCY
+  TRUCK
+  FORKLIFT
+  EMPLOYEE_VEHICLE
+}
+
+enum VehicleStatus {
+  WAITING
+  CLEARED
+}
+
+enum ControllerStatus {
+  ONLINE
+  OFFLINE
+}
+
+enum TelemetryEventType {
+  VEHICLE_ARRIVED
+  VEHICLE_CLEARED
+}
+
+// -----what happened to a telemetry event after processing
+enum TelemetryOutcome {
+  APPLIED
+  STALE_IGNORED
+  IGNORED
+}

@@ -1,0 +1,23 @@
+// -----vehicles of a junction queue
+// -----CLEARED rows are kept, so a late ARRIVED with older sequence_no can be ignored
+model Vehicle {
+  id             String        @id @default(uuid())
+  junctionId     String
+  vehicleId      String
+  direction      Direction
+  vehicleType    VehicleType
+  status         VehicleStatus @default(WAITING)
+  lastSequenceNo Int
+
+  arrivedAt DateTime?
+  clearedAt DateTime?
+
+  junction Junction @relation(fields: [junctionId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([junctionId, vehicleId])
+  @@index([junctionId, status])
+  @@map("vehicles")
+}

@@ -1,0 +1,21 @@
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  junctionId String
+  junction   Junction @relation(fields: [junctionId], references: [id])
+
+  // ----event type info
+  eventType String
+  direction Direction?
+  mode      JunctionMode
+
+  // ----- operator info
+  actor   String
+  message String
+  details Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([junctionId, createdAt])
+  @@index([junctionId, eventType])
+  @@map("audit_logs")
+}
