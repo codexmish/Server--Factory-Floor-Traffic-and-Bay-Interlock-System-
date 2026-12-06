@@ -1,0 +1,229 @@
+{
+  "info": {
+    "_postman_id": "60e907c9-5b68-4219-8d26-160573300153",
+    "name": "Factory Floor Traffic and Bay Interlock System",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "51431062",
+    "_collection_link": "https://go.postman.co/collection/51431062-60e907c9-5b68-4219-8d26-160573300153?source=collection_link"
+  },
+  "item": [
+    {
+      "name": "junction",
+      "item": [
+        {
+          "name": "create junction",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"name\": \"Junction A\",\r\n  \"directions\": [\"NORTH\", \"SOUTH\", \"EAST\", \"WEST\"]\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8000/api/junctions",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8000",
+              "path": [
+                "api",
+                "junctions"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "junction list",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8000/api/junctions",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8000",
+              "path": [
+                "api",
+                "junctions"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "get single junction info",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8000/api/junctions/fa3ecadf-5637-4906-be0a-812b3cb851c1",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8000",
+              "path": [
+                "api",
+                "junctions",
+                "fa3ecadf-5637-4906-be0a-812b3cb851c1"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "CHECK HISTORY",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8000/api/junctions/fa3ecadf-5637-4906-be0a-812b3cb851c1/history?mode=AUTOMATIC&limit=3",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8000",
+              "path": [
+                "api",
+                "junctions",
+                "fa3ecadf-5637-4906-be0a-812b3cb851c1",
+                "history"
+              ],
+              "query": [
+                {
+                  "key": "direction",
+                  "value": "NORTH",
+                  "disabled": true
+                },
+                {
+                  "key": "eventType",
+                  "value": "VEHICLE_CLEARED",
+                  "disabled": true
+                },
+                {
+                  "key": "mode",
+                  "value": "AUTOMATIC"
+                },
+                {
+                  "key": "limit",
+                  "value": "3"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "send command",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{ \r\n\"command\": \"MANUAL_GREEN_REQUEST\", \r\n\"direction\": \"EAST\", \r\n\"operator_id\": \"op-1\", \r\n\"duration_ms\": 60000\r\n }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8000/api/junctions/fa3ecadf-5637-4906-be0a-812b3cb851c1/commands",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8000",
+              "path": [
+                "api",
+                "junctions",
+                "fa3ecadf-5637-4906-be0a-812b3cb851c1",
+                "commands"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "telemetry",
+      "item": [
+        {
+          "name": "create telemetry",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"event_id\": \"{{$randomUUID}}\",\r\n  \"event_type\": \"VEHICLE_CLEARED\",\r\n  \"junction_id\": \"fa3ecadf-5637-4906-be0a-812b3cb851c1\",\r\n  \"direction\": \"NORTH\",\r\n  \"vehicle_id\": \"T-1\",\r\n  \"vehicle_type\": \"TRUCK\",\r\n  \"sequence_no\": 2,\r\n  \"timestamp\": \"2026-12-07T10:00:00Z\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8000/api/telemetry/events",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8000",
+              "path": [
+                "api",
+                "telemetry",
+                "events"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "ack/acknolaage",
+      "item": [
+        {
+          "name": "New Request",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"fa3ecadf-5637-4906-be0a-812b3cb851c1\", \"response\": \"NACK\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8000/api/controller/ack",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8000",
+              "path": [
+                "api",
+                "controller",
+                "ack"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
