@@ -1,6 +1,6 @@
 model Junction {
   id         String      @id @default(uuid())
-  name       String
+  name       String      @unique
   directions Direction[] //--our total diraction list..
 
   yellowMs     Int @default(5000)

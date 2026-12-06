@@ -4,6 +4,7 @@ import helmet from "helmet";
 import envConfig from "./app/envConfig";
 import { notFoundRoute } from "./app/middleWares/notFoundRoute";
 import { globalErrorHandler } from "./app/middleWares/globalErrorHandler";
+import { junctionRouter } from "./app/module/junction/junction.router";
 
 const app: Application = express();
 
@@ -26,7 +27,7 @@ app.get("/", async (req: Request, res: Response) => {
 });
 
 // =======router
-// -----junction, telemetry and controller routers will be added here
+app.use(`${envConfig.BASE_URL}/junctions`, junctionRouter);
 
 app.use(notFoundRoute);
 app.use(globalErrorHandler);

@@ -1,0 +1,23 @@
+import { Request, Response } from "express";
+import httpStatus from "http-status";
+import { catchAsync } from "../../utils/catchAsync";
+import { sendResponse } from "../../utils/sendResponse";
+import { junctionServices } from "./junction.services";
+
+// -------create junction controller
+const createJunctionController = catchAsync(
+	async (req: Request, res: Response) => {
+		const result = await junctionServices.createJunctionServices(req.body);
+
+		sendResponse(res, {
+			statusCode: httpStatus.CREATED,
+			success: true,
+			message: "Junction created Successfully",
+			data: result,
+		});
+	},
+);
+
+export const junctionControllers = {
+	createJunctionController,
+};
