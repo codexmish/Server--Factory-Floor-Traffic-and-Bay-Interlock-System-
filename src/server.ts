@@ -1,6 +1,7 @@
 import app from "./app";
 import envConfig from "./app/envConfig";
 import { prisma } from "./app/lib/prisma";
+import { signalEngine } from "./app/runtime/signalEngine";
 const port = envConfig.port;
 
 const main = async () => {
@@ -11,6 +12,9 @@ const main = async () => {
 		// -----checking db really answers (adapter connects lazily)
 		await prisma.$queryRaw`SELECT 1`;
 		console.log("Connected to the database successfully.");
+
+		// -----signal engine loads every junction and starts timers
+		await signalEngine.start();
 
 		app.listen(port, () => {
 			console.log(`server running on port ${port}`);

@@ -7,6 +7,7 @@ import {
 } from "../../../generated/prisma/enums";
 import { decideTelemetryOutcome } from "../../domain/telemetry.domain";
 import { prisma } from "../../lib/prisma";
+import { signalEngine } from "../../runtime/signalEngine";
 import { AppError } from "../../utils/appError";
 import { ITelemetryEvent } from "./telemetry.interface";
 
@@ -31,7 +32,7 @@ const createTelemetryEventServices = async (payload: ITelemetryEvent) => {
 		);
 	}
 
-	// ------checking same event already came or not 
+	// ------checking same event already came or not
 	const oldEvent = await prisma.telemetryEvent.findUnique({
 		where: {
 			eventId: payload.event_id,
@@ -164,6 +165,11 @@ const createTelemetryEventServices = async (payload: ITelemetryEvent) => {
 
 		return event;
 	});
+
+	// ------vehicle queue changed, telling signal engine to check the junction
+	if (outcome === TelemetryOutcome.APPLIED) {
+		signalEngine.notifyJunction(payload.junction_id);
+	}
 
 	return {
 		isDuplicate: false,
