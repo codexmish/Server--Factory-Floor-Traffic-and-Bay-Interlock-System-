@@ -5,6 +5,7 @@ import envConfig from "./app/envConfig";
 import { notFoundRoute } from "./app/middleWares/notFoundRoute";
 import { globalErrorHandler } from "./app/middleWares/globalErrorHandler";
 import { junctionRouter } from "./app/module/junction/junction.router";
+import { telemetryRouter } from "./app/module/telemetry/telemetry.router";
 
 const app: Application = express();
 
@@ -28,6 +29,7 @@ app.get("/", async (req: Request, res: Response) => {
 
 // =======router
 app.use(`${envConfig.BASE_URL}/junctions`, junctionRouter);
+app.use(`${envConfig.BASE_URL}/telemetry`, telemetryRouter);
 
 app.use(notFoundRoute);
 app.use(globalErrorHandler);
